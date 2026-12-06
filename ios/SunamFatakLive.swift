@@ -56,19 +56,39 @@ struct Dashboard: View {
  if gates.isEmpty { Text(error).foregroundStyle(.secondary) }
  ForEach(gates) { gate in HStack(spacing:18) { Image(systemName:gate.status == "open" ? "checkmark.circle.fill" : gate.status == "closed" ? "xmark.circle.fill" : "questionmark.circle.fill").font(.system(size:46)).foregroundStyle(gate.status == "open" ? Color.green : gate.status == "closed" ? Color.red : Color.gray)
  VStack(alignment:.leading) { Text(gate.name).font(.headline); Text(gate.status == "open" ? "Reported open" : gate.status == "closed" ? "Reported closed" : "Unknown").font(.title2.bold()); Text(gate.observedAt ?? "No verified observation").font(.caption).foregroundStyle(.secondary) }; Spacer() }.padding().background(.thinMaterial,in:RoundedRectangle(cornerRadius:20)) }
- HStack { Label("Live train tracker",systemImage:"train.side.front.car").font(.title2.bold()); Spacer(); Text("SFMU").font(.caption.bold()).padding(8).background(.thinMaterial,in:Capsule()) }; Picker("Filter trains",selection:$filter) { Text("All").tag("All"); Text("Upcoming").tag("Upcoming"); Text("Cancelled").tag("Cancelled") }.pickerStyle(.segmented); Label("Auto refresh every 10 seconds",systemImage:"arrow.clockwise").font(.caption).foregroundStyle(.secondary); Text("Refresh checks the server cache. GPS positions and station-by-station progress are not available in the current feed.").font(.caption).foregroundStyle(.secondary); Button("Refresh now") { Task { await refresh() } }
+ HStack { Label("Live train tracker",systemImage:"train.side.front.car").font(.title2.bold()); Spacer(); Text("SFMU").font(.caption.bold()).padding(8).background(.thinMaterial,in:Capsule()) }; Picker("Filter trains",selection:$filter) { Text("All").tag("All"); Text("Upcoming").tag("Upcoming"); Text("Cancelled").tag("Cancelled") }.pickerStyle(.segmented); Label("Auto refresh every 10 seconds",systemImage:"arrow.clockwise").font(.caption).foregroundStyle(.secondary); Text("Refresh checks the server cache. Expand a train to see its last reported station and approaching station. Provider data may be cached.").font(.caption).foregroundStyle(.secondary); Button("Refresh now") { Task { await refresh() } }
  if let board { if board.ok { Text("Fetched: "+localTime(board.fetchedAt)+" · cached feed; may be stale").font(.caption); if (board.trains ?? []).isEmpty { Text("No trains returned") }; ForEach(Array(visibleTrains.enumerated()),id:\.offset) { item in trainCard(item.element) } } else { Text(board.error ?? "Feed unavailable") } } else { Text(trainError) }
  Text("Journey planning only. Always obey physical railway barriers and signals. Train data is not gate status.").font(.footnote).foregroundStyle(.secondary)
  }.padding() }.background(Color(uiColor:.systemGroupedBackground)).navigationTitle("Sunam Fatak Live").navigationBarTitleDisplayMode(.inline).sheet(isPresented:$showSettings) { settingsView }.refreshable { await refresh() }.task { while !Task.isCancelled { await refresh(); try? await Task.sleep(for:.seconds(10)) } } } }
  func trainCard(_ x:Train) -> some View {
  let key=(x.number ?? "")+"-"+(x.arrival ?? "")
  return VStack(alignment:.leading,spacing:12) {
- Button { withAnimation(.easeInOut(duration:0.2)) { if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) } } } label: {
+ Button { withAnimation(.easeInOut(duration:0.2)) { if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key); if x.status != "cancelled", details[x.number ?? ""] == nil { Task { await loadDetail(x.number ?? "") } } } } } label: {
  HStack(alignment:.top) { Image(systemName:"train.side.front.car").font(.title2).foregroundStyle(.teal).padding(10).background(Color.teal.opacity(0.12),in:RoundedRectangle(cornerRadius:12)); VStack(alignment:.leading,spacing:4) { Text(x.number ?? "Train").font(.caption.bold()).foregroundStyle(.secondary); Text(x.name ?? "Unknown train").font(.headline).foregroundStyle(.primary) }; Spacer(); Image(systemName:expanded.contains(key) ? "chevron.up" : "chevron.down").foregroundStyle(.secondary) }
  }.buttonStyle(.plain)
  HStack { VStack(alignment:.leading) { Text("SUNAM ARRIVAL").font(.caption2).foregroundStyle(.secondary); Text(x.status == "cancelled" ? "Cancelled" : localTime(x.arrival)).font(.title3.bold()) }; Spacer(); if let delay=x.delay { Text(delay == 0 ? "On time" : delay < 0 ? "\(-delay) min early" : "\(delay) min late").font(.caption.bold()).padding(8).background(Color.orange.opacity(0.12),in:Capsule()) } }
- if expanded.contains(key) { Divider(); Label("Departure: "+localTime(x.departure),systemImage:"clock"); Button { Task { await loadDetail(x.number ?? "") } } label: { Label("Fetch live train details",systemImage:"location") }; if let detail=details[x.number ?? ""] { ScrollView { Text(detail).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }.frame(maxHeight:240) }; Text("Source: cached railway station feed").foregroundStyle(.secondary) }
+ if expanded.contains(key) { Divider(); Label("Departure: "+localTime(x.departure),systemImage:"clock"); Button { Task { await loadDetail(x.number ?? "") } } label: { Label("Refresh train tracking",systemImage:"arrow.clockwise") }; if let detail=details[x.number ?? ""] { trackingView(detail, x) }; Text("Source: cached railway station feed").foregroundStyle(.secondary) }
  }.font(.subheadline).padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:20))
+ }
+ @ViewBuilder func trackingView(_ raw:String,_ train:Train) -> some View {
+ if let data=raw.data(using:.utf8), let p=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
+ VStack(alignment:.leading,spacing:14) {
+ Label("Station tracking",systemImage:"point.topleft.down.to.point.bottomright.curvepath").font(.headline)
+ HStack { Text("Last reported position").font(.caption).foregroundStyle(.secondary); Spacer(); if let confidence=p["confidence"] as? String { Text(confidence.capitalized+" confidence").font(.caption2).foregroundStyle(.secondary) } }
+ HStack(alignment:.top,spacing:12) {
+ VStack(spacing:0) { Image(systemName:"train.side.front.car").foregroundStyle(.teal).frame(height:32); Rectangle().fill(Color.teal.opacity(0.4)).frame(width:3,height:34); Image(systemName:"circle.dotted").foregroundStyle(.orange).frame(height:32) }
+ VStack(alignment:.leading,spacing:18) {
+ VStack(alignment:.leading) { Text(p["current_station_name"] as? String ?? "Unknown station").font(.headline); Text("Last reported station · "+(p["current_station_code"] as? String ?? "—")).font(.caption).foregroundStyle(.secondary) }
+ VStack(alignment:.leading) { Text(p["approaching_station_name"] as? String ?? "Not reported").font(.headline); Text("Approaching station · "+(p["approaching_station_code"] as? String ?? "—")).font(.caption).foregroundStyle(.secondary) }
+ }
+ Spacer()
+ }
+ Divider()
+ HStack { VStack(alignment:.leading) { Text("SUNAM ARRIVAL").font(.caption2).foregroundStyle(.secondary); Text(localTime(train.arrival)).font(.headline) }; Spacer(); if let d=p["delay_minutes"] as? Int { Text(d == 0 ? "On time" : d > 0 ? "\(d) min late" : "\(-d) min early").font(.caption.bold()).foregroundStyle(d > 0 ? Color.orange : Color.teal) } }
+ if let km=p["distance_covered_km"] as? NSNumber { Label("\(km.stringValue) km covered",systemImage:"road.lanes").font(.caption) }
+ Text("RailCore · Last reported data, not continuous GPS. Station order beyond the approaching station is not verified.").font(.caption2).foregroundStyle(.secondary)
+ }.padding(12).background(Color.teal.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
+ } else { Text(raw).font(.caption).foregroundStyle(.secondary) }
  }
  @MainActor func refresh() async { guard !refreshing else { return }; refreshing=true; defer { refreshing=false }; do { let (data,response)=try await URLSession.shared.data(for:request("api/status")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; gates=try JSONDecoder().decode(GateResponse.self,from:data).gates } catch { gates=[]; self.error="Gate status unavailable" }; do { let (data,response)=try await URLSession.shared.data(for:request("api/trains")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; board=try JSONDecoder().decode(Board.self,from:data) } catch { board=nil; trainError=error.localizedDescription }; await checkAlerts() }
 }
