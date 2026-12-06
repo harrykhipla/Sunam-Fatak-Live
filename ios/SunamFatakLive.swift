@@ -18,6 +18,7 @@ struct Dashboard: View {
  @State private var filter="All"
  @State private var expanded=Set<String>()
  @State private var details:[String:String]=[:]
+ @State private var showPassed=Set<String>()
  @MainActor func loadDetail(_ n:String) async { guard !n.isEmpty else { return }; details[n]="Loading provider data…"; do { let (data,response)=try await URLSession.shared.data(for:request("api/train-detail/"+n)); guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any] else { throw URLError(.cannotParseResponse) }; if obj["ok"] as? Bool == true, let payload=obj["data"] { let bytes=try JSONSerialization.data(withJSONObject:payload,options:[.prettyPrinted,.sortedKeys,.fragmentsAllowed]); details[n]=String(data:bytes,encoding:.utf8) ?? "Unavailable" } else { details[n]=obj["error"] as? String ?? "Provider unavailable (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0))" } } catch { details[n]=error.localizedDescription } }
  var visibleTrains:[Train] { (board?.trains ?? []).filter { filter == "All" || (filter == "Upcoming" ? $0.status == "upcoming" : $0.status == "cancelled") } }
  @MainActor func authorize() async {
@@ -86,9 +87,48 @@ struct Dashboard: View {
  Divider()
  HStack { VStack(alignment:.leading) { Text("SUNAM ARRIVAL").font(.caption2).foregroundStyle(.secondary); Text(localTime(train.arrival)).font(.headline) }; Spacer(); if let d=p["delay_minutes"] as? Int { Text(d == 0 ? "On time" : d > 0 ? "\(d) min late" : "\(-d) min early").font(.caption.bold()).foregroundStyle(d > 0 ? Color.orange : Color.teal) } }
  if let km=p["distance_covered_km"] as? NSNumber { Label("\(km.stringValue) km covered",systemImage:"road.lanes").font(.caption) }
- Text("RailCore · Last reported data, not continuous GPS. Station order beyond the approaching station is not verified.").font(.caption2).foregroundStyle(.secondary)
+ routeList(p, train)
+ Text("RailCore · Last reported data, not continuous GPS. Times may be cached.").font(.caption2).foregroundStyle(.secondary)
  }.padding(12).background(Color.teal.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
  } else { Text(raw).font(.caption).foregroundStyle(.secondary) }
+ }
+ @ViewBuilder func routeList(_ p:[String:Any],_ train:Train) -> some View {
+ if let stations=p["stations"] as? [[String:Any]], !stations.isEmpty {
+ let ordered=stations.sorted { ($0["sequence"] as? Int ?? 0) < ($1["sequence"] as? Int ?? 0) }
+ let current=ordered.firstIndex { ($0["station_code"] as? String) == (p["current_station_code"] as? String) && p["current_station_code"] != nil }
+ let key=train.number ?? ""
+ Divider()
+ Text("Complete station route").font(.headline)
+ if let current, current > 0 {
+ Button { if showPassed.contains(key) { showPassed.remove(key) } else { showPassed.insert(key) } } label: { Label(showPassed.contains(key) ? "Hide passed stations" : "Show \(current) passed stations",systemImage:"chevron.up.chevron.down") }.font(.caption)
+ }
+ ForEach(Array(ordered.enumerated()),id:\.offset) { item in
+ if current == nil || item.offset >= (current ?? 0) || showPassed.contains(key) {
+ stationRow(item.element,passed:current.map { item.offset < $0 } ?? false,active:current == item.offset)
+ }
+ }
+ } else { Text("Full station route unavailable from provider").font(.caption).foregroundStyle(.secondary) }
+ }
+ func stationRow(_ s:[String:Any],passed:Bool,active:Bool) -> some View {
+ let code=s["station_code"] as? String ?? ""
+ let sunam=code == "SFMU"
+ let basis=s["timing_basis"] as? String ?? ""
+ let expected=s["eta"] as? String ?? s["etd"] as? String
+ let scheduled=s["scheduled_arrival"] as? String ?? s["scheduled_departure"] as? String
+ return HStack(alignment:.top,spacing:10) {
+ VStack(spacing:0) { Image(systemName:active ? "train.side.front.car" : passed ? "checkmark.circle.fill" : "circle").foregroundStyle(active || sunam ? Color.teal : Color.secondary); Rectangle().fill(Color.secondary.opacity(0.25)).frame(width:2,height:38) }
+ VStack(alignment:.leading,spacing:4) {
+ Text((s["station_name"] as? String ?? code)+" ("+code+")").font(.subheadline.bold())
+ Text(active ? "Last reported station" : passed ? "Passed" : (s["stop_type"] as? String == "PASSING" ? "Pass through" : "Upcoming")).font(.caption2).foregroundStyle(.secondary)
+ if let scheduled { Text("Scheduled "+localTime(scheduled)).font(.caption2).foregroundStyle(.secondary) }
+ }
+ Spacer()
+ VStack(alignment:.trailing,spacing:4) {
+ Text(basis == "cancelled" ? "Cancelled" : localTime(expected)).font(.caption.bold())
+ if !basis.isEmpty { Text(basis.capitalized).font(.caption2).foregroundStyle(.secondary) }
+ if let delay=s["delay_arrival_minutes"] as? Int { Text(delay == 0 ? "On time" : delay > 0 ? "\(delay)m late" : "\(-delay)m early").font(.caption2).foregroundStyle(delay > 0 ? Color.orange : Color.teal) }
+ }
+ }.padding(8).background(sunam ? Color.teal.opacity(0.14) : Color.clear,in:RoundedRectangle(cornerRadius:10))
  }
  @MainActor func refresh() async { guard !refreshing else { return }; refreshing=true; defer { refreshing=false }; do { let (data,response)=try await URLSession.shared.data(for:request("api/status")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; gates=try JSONDecoder().decode(GateResponse.self,from:data).gates } catch { gates=[]; self.error="Gate status unavailable" }; do { let (data,response)=try await URLSession.shared.data(for:request("api/trains")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; board=try JSONDecoder().decode(Board.self,from:data) } catch { board=nil; trainError=error.localizedDescription }; await checkAlerts() }
 }
