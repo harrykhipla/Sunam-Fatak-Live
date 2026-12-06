@@ -54,6 +54,7 @@ struct Dashboard: View {
  var body: some View { NavigationStack { ScrollView { VStack(alignment:.leading,spacing:16) {
  VStack(alignment:.leading,spacing:12) { HStack { Image(systemName:"tram.fill").font(.largeTitle); Spacer(); Button { showSettings=true } label: { Image(systemName:"bell.badge").font(.title2).padding(10).background(.white.opacity(0.18),in:Circle()) } }; Text("ਸੁਨਾਮ ਫਾਟਕ ਲਾਈਵ").font(.title2.bold()); Text("Sunam • Railway travel advisory").font(.subheadline); HStack { Image(systemName:refreshing ? "arrow.triangle.2.circlepath" : "clock"); Text(refreshing ? "Refreshing…" : "Feed updated "+localTime(board?.fetchedAt)).font(.caption) } }.foregroundStyle(.white).padding(20).frame(maxWidth:.infinity,alignment:.leading).background(LinearGradient(colors:[Color.indigo,Color.teal],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:26))
  VStack(alignment:.leading,spacing:8) { Text("Station-area train advisory").font(.headline); if !nearby.isEmpty { Label("Train expected near Sunam station",systemImage:"exclamationmark.triangle.fill").foregroundStyle(.orange); ForEach(Array(nearby.enumerated()),id:\.offset) { item in Text((item.element.name ?? "Train")+" · "+localTime(item.element.arrival ?? item.element.departure)).font(.subheadline) } } else { Text("No fresh approaching-train estimate available").foregroundStyle(.secondary) }; Text("Station estimate only. Neither crossing is confirmed open or closed. Freight and other trains may be missing.").font(.caption) }.padding().background(.thinMaterial,in:RoundedRectangle(cornerRadius:16))
+ crossingAdvisory
  if gates.isEmpty { Text(error).foregroundStyle(.secondary) }
  ForEach(gates) { gate in HStack(spacing:18) { Image(systemName:gate.status == "open" ? "checkmark.circle.fill" : gate.status == "closed" ? "xmark.circle.fill" : "questionmark.circle.fill").font(.system(size:46)).foregroundStyle(gate.status == "open" ? Color.green : gate.status == "closed" ? Color.red : Color.gray)
  VStack(alignment:.leading) { Text(gate.name).font(.headline); Text(gate.status == "open" ? "Reported open" : gate.status == "closed" ? "Reported closed" : "Unknown").font(.title2.bold()); Text(gate.observedAt ?? "No verified observation").font(.caption).foregroundStyle(.secondary) }; Spacer() }.padding().background(.thinMaterial,in:RoundedRectangle(cornerRadius:20)) }
@@ -129,6 +130,26 @@ struct Dashboard: View {
  if let delay=s["delay_arrival_minutes"] as? Int { Text(delay == 0 ? "On time" : delay > 0 ? "\(delay)m late" : "\(-delay)m early").font(.caption2).foregroundStyle(delay > 0 ? Color.orange : Color.teal) }
  }
  }.padding(8).background(sunam ? Color.teal.opacity(0.14) : Color.clear,in:RoundedRectangle(cornerRadius:10))
+ }
+ var crossingAdvisory: some View {
+ VStack(alignment:.leading,spacing:12) {
+ Label("Fatak travel advisory",systemImage:"exclamationmark.triangle").font(.headline)
+ if let b=board,b.ok,let stamp=date(b.fetchedAt),Date().timeIntervalSince(stamp)>=0,Date().timeIntervalSince(stamp)<300 {
+ let approaching=(b.trains ?? []).filter { t in
+ guard t.status == "upcoming" || t.status == "at-station",let a=date(t.arrival ?? t.departure) else { return false }
+ return a.timeIntervalSinceNow >= -120 && a.timeIntervalSinceNow <= 900
+ }
+ if approaching.isEmpty { Text("No approaching passenger train reported in the next 15 minutes").font(.subheadline) }
+ else {
+ Label("Possible crossing delays",systemImage:"clock.badge.exclamationmark").foregroundStyle(.orange).font(.headline)
+ ForEach(Array(approaching.enumerated()),id:\.offset) { item in
+ HStack { Text(item.element.name ?? "Train"); Spacer(); Text(localTime(item.element.arrival ?? item.element.departure)).bold() }.font(.caption)
+ }
+ }
+ Text("Station-area advisory only; crossing-specific closure and reopening times are not verified.").font(.caption).foregroundStyle(.secondary)
+ } else { Label("Fresh train data unavailable",systemImage:"clock.badge.questionmark").foregroundStyle(.secondary) }
+ Text("Gate status remains unknown without a verified observation. Freight trains may be absent from this feed. Always obey physical barriers and signals.").font(.caption2).foregroundStyle(.secondary)
+ }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Color.orange.opacity(0.08),in:RoundedRectangle(cornerRadius:20))
  }
  @MainActor func refresh() async { guard !refreshing else { return }; refreshing=true; defer { refreshing=false }; do { let (data,response)=try await URLSession.shared.data(for:request("api/status")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; gates=try JSONDecoder().decode(GateResponse.self,from:data).gates } catch { gates=[]; self.error="Gate status unavailable" }; do { let (data,response)=try await URLSession.shared.data(for:request("api/trains")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; board=try JSONDecoder().decode(Board.self,from:data) } catch { board=nil; trainError=error.localizedDescription }; await checkAlerts() }
 }
