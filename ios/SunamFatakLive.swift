@@ -3,6 +3,8 @@ import UserNotifications
 struct Gate: Decodable, Identifiable { let id:String; let name:String; let status:String; let observedAt:String? }
 struct GateResponse: Decodable { let gates:[Gate] }
 struct Train: Decodable { let number:String?; let name:String?; let status:String?; let arrival:String?; let departure:String?; let delay:Int? }
+struct AdvisoryTrain: Decodable { let number:String; let name:String; let arrival:String; let minutesToStation:Int }
+struct CrossingIntelligence: Decodable { let kind:String; let ageSeconds:Int?; let trains:[AdvisoryTrain]; let gates:[Gate] }
 struct Board: Decodable { let ok:Bool; let fetchedAt:String?; let trains:[Train]?; let error:String? }
 @main struct SunamFatakLive: App { var body: some Scene { WindowGroup { Dashboard() } } }
 struct Dashboard: View {
@@ -47,6 +49,7 @@ struct Dashboard: View {
  func localTime(_ s:String?) -> String { guard let d=date(s) else { return s ?? "Unknown" }; let f=DateFormatter(); f.timeZone=TimeZone(identifier:"Asia/Kolkata"); f.dateFormat="h:mm a"; return f.string(from:d)+" IST" }
  @State private var gates:[Gate]=[]
  @State private var board:Board?
+ @State private var intelligence:CrossingIntelligence?
  @State private var trainError="Loading train information…"
  @State private var error="Loading gate status…"
  let base=URL(string:"https://sunam-fatak-live.onrender.com")!
@@ -133,23 +136,18 @@ struct Dashboard: View {
  }
  var crossingAdvisory: some View {
  VStack(alignment:.leading,spacing:12) {
- Label("Fatak travel advisory",systemImage:"exclamationmark.triangle").font(.headline)
- if let b=board,b.ok,let stamp=date(b.fetchedAt),Date().timeIntervalSince(stamp)>=0,Date().timeIntervalSince(stamp)<300 {
- let approaching=(b.trains ?? []).filter { t in
- guard t.status == "upcoming" || t.status == "at-station",let a=date(t.arrival ?? t.departure) else { return false }
- return a.timeIntervalSinceNow >= -120 && a.timeIntervalSinceNow <= 900
+ Label("Crossing intelligence",systemImage:"exclamationmark.triangle").font(.headline)
+ if let info=intelligence {
+ if info.kind == "possible_delays" {
+ Label("Possible station-area delays",systemImage:"clock.badge.exclamationmark").foregroundStyle(.orange).font(.headline)
+ ForEach(Array(info.trains.enumerated()),id:\.offset) { item in
+ HStack { Text(item.element.name); Spacer(); Text(localTime(item.element.arrival)).bold() }.font(.caption)
  }
- if approaching.isEmpty { Text("No approaching passenger train reported in the next 15 minutes").font(.subheadline) }
- else {
- Label("Possible crossing delays",systemImage:"clock.badge.exclamationmark").foregroundStyle(.orange).font(.headline)
- ForEach(Array(approaching.enumerated()),id:\.offset) { item in
- HStack { Text(item.element.name ?? "Train"); Spacer(); Text(localTime(item.element.arrival ?? item.element.departure)).bold() }.font(.caption)
- }
- }
- Text("Station-area advisory only; crossing-specific closure and reopening times are not verified.").font(.caption).foregroundStyle(.secondary)
- } else { Label("Fresh train data unavailable",systemImage:"clock.badge.questionmark").foregroundStyle(.secondary) }
- Text("Gate status remains unknown without a verified observation. Freight trains may be absent from this feed. Always obey physical barriers and signals.").font(.caption2).foregroundStyle(.secondary)
+ } else { Text(info.kind == "unavailable" ? "Recent railway data unavailable" : "No approaching train reported in advisory window").font(.subheadline).foregroundStyle(.secondary) }
+ if let age=info.ageSeconds { Text("Server fetch age: \(age/60) min").font(.caption2).foregroundStyle(.secondary) }
+ } else { Text("Crossing intelligence unavailable").font(.subheadline).foregroundStyle(.secondary) }
+ Text("Station-area advisory only; crossing-specific closure and reopening times are not verified. Freight trains may be absent. Always obey physical barriers and signals.").font(.caption).foregroundStyle(.secondary)
  }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(Color.orange.opacity(0.08),in:RoundedRectangle(cornerRadius:20))
  }
- @MainActor func refresh() async { guard !refreshing else { return }; refreshing=true; defer { refreshing=false }; do { let (data,response)=try await URLSession.shared.data(for:request("api/status")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; gates=try JSONDecoder().decode(GateResponse.self,from:data).gates } catch { gates=[]; self.error="Gate status unavailable" }; do { let (data,response)=try await URLSession.shared.data(for:request("api/trains")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; board=try JSONDecoder().decode(Board.self,from:data) } catch { board=nil; trainError=error.localizedDescription }; await checkAlerts() }
+ @MainActor func refresh() async { guard !refreshing else { return }; refreshing=true; defer { refreshing=false }; do { let (data,response)=try await URLSession.shared.data(for:request("api/status")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; gates=try JSONDecoder().decode(GateResponse.self,from:data).gates } catch { gates=[]; self.error="Gate status unavailable" }; do { let (data,response)=try await URLSession.shared.data(for:request("api/trains")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; board=try JSONDecoder().decode(Board.self,from:data) } catch { board=nil; trainError=error.localizedDescription }; do { let (data,response)=try await URLSession.shared.data(for:request("api/intelligence")); guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }; let info=try JSONDecoder().decode(CrossingIntelligence.self,from:data); intelligence=info; gates=info.gates } catch { intelligence=nil }; await checkAlerts() }
 }
