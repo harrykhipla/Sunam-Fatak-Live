@@ -1,0 +1,1 @@
+{"name":"sunam-fatak-live","version":"1.0.0","private":true,"scripts":{"start":"node server.js","push:keys":"web-push generate-vapid-keys --json"},"engines":{"node":">=20"},"dependencies":{"web-push":"^3.6.7"}}
