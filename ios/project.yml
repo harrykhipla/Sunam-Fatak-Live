@@ -1,0 +1,17 @@
+name: SunamFatakLive
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  SunamFatakLive:
+    type: application
+    platform: iOS
+    sources:
+      - SunamFatakLive.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: in.sunam.fataklive
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Sunam Fatak Live
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        SWIFT_VERSION: "5.0"
